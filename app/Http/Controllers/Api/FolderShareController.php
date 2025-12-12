@@ -1,0 +1,111 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use Illuminate\Http\Request;
+use App\Models\User;
+use App\Models\FolderShare;
+use App\Models\Folder;
+use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
+
+class FolderShareController extends Controller
+{
+    /* ✅ FIXED getFolderId FOR SUBFOLDERS */
+    public function getFolderId(Request $request)
+    {
+        $request->validate([
+            'name'      => 'required|string',
+            'parent_id' => 'nullable|integer'
+        ]);
+
+        $query = Folder::where('name', $request->name)
+            ->where('user_id', Auth::id());
+
+        if ($request->parent_id) {
+            $query->where('parent_id', $request->parent_id);
+        }
+
+        $folder = $query->first();
+
+        return response()->json([
+            'folder_id' => $folder ? $folder->id : null
+        ]);
+    }
+
+    public function share(Request $request)
+    {
+        $request->validate([
+            'folder_id'   => 'required|exists:folders,id',
+            'shared_with' => 'required|email|exists:users,email',
+        ]);
+
+        $sharedWithUser = User::where('email', $request->shared_with)->first();
+
+        if (!$sharedWithUser) {
+            return response()->json(['success' => false, 'message' => 'User not found'], 404);
+        }
+
+        $exists = FolderShare::where('folder_id', $request->folder_id)
+            ->where('shared_with', $sharedWithUser->id)
+            ->exists();
+
+        if ($exists) {
+            return response()->json(['success' => false, 'message' => 'Already shared']);
+        }
+
+        FolderShare::create([
+            'folder_id'   => $request->folder_id,
+            'shared_by'   => auth()->id(),
+            'shared_with' => $sharedWithUser->id,
+        ]);
+
+        return response()->json(['success' => true]);
+    }
+
+
+    public function mySharedFolders()
+    {
+        $shares = FolderShare::where('shared_with', auth()->id())
+            ->with('folder')
+            ->get();
+
+        return response()->json(['success' => true,'folders' => $shares]);
+    }
+
+    public function getSharedFolderPhotos($folderId)
+{
+    $folder = Folder::with(['photos', 'children'])->find($folderId);
+
+    if (!$folder) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Folder not found'
+        ], 404);
+    }
+
+    $photos = $folder->photos->map(function ($photo) {
+        return [
+            'id'   => $photo->id,
+            'path' => $photo->path,
+            'url'  => asset('storage/' . $photo->path),
+        ];
+    });
+
+    $subfolders = $folder->children->map(function ($sub) {
+        return [
+            'id'   => $sub->id,
+            'name' => $sub->name,
+            'path' => $sub->path,
+        ];
+    });
+
+    return response()->json([
+        'success' => true,
+        'photos'  => $photos,
+        'folders' => $subfolders
+    ]);
+}
+}
